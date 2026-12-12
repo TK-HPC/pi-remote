@@ -361,6 +361,49 @@
   .model-row:active { background: var(--panel2); }
   .model-row.cur { color: var(--accent-strong); }
   .model-row .prov { font-size: 11px; color: var(--dimmer); flex: none; }
+
+  /* ---------- desktop ---------- */
+  :root { --sbw: 288px; }
+  ::selection { background: var(--accent-dim); }
+  @media (min-width: 900px) {
+    #backdrop { display: none; }
+    #drawer { transform: none; width: var(--sbw); }
+    #app { margin-left: var(--sbw); transition: margin-left .2s ease; }
+    body.sb-closed #drawer { transform: translateX(-102%); }
+    body.sb-closed #app { margin-left: 0; }
+    body.sb-closed #modelPop, body.sb-closed #cmdPop { left: 50%; }
+    header { padding-left: 18px; }
+    #chat { padding: 26px max(28px, calc((100% - 860px) / 2)) 12px; gap: 16px; }
+    #composer { width: min(860px, 100%); }
+    footer { padding: 10px 16px 18px; }
+    #empty .big { font-size: 21px; }
+    #empty .sub { font-size: 14px; }
+    .msg-user { max-width: 78%; }
+    #modelPop, #cmdPop {
+      left: calc(var(--sbw) + (100vw - var(--sbw)) / 2);
+      right: auto; transform: translateX(-50%);
+      width: min(560px, calc(100vw - var(--sbw) - 64px));
+      bottom: 112px;
+    }
+  }
+  @media (hover: hover) {
+    .iconbtn:hover { background: var(--panel2); color: var(--text); }
+    .action:hover { color: var(--text); background: var(--panel2); }
+    #send:hover { background: var(--accent-strong); }
+    #stop:hover { filter: brightness(1.08); }
+    #newchat:hover { filter: brightness(1.06); }
+    .sess-row:hover { background: var(--panel2); }
+    .proj-head:hover { background: var(--panel2); }
+    .pick-row:hover { background: var(--panel2); }
+    .cmd-row:hover { background: var(--panel2); }
+    .model-row:hover { background: var(--panel2); }
+    #folderRow:hover { background: var(--border); }
+    #pickOther:hover { background: var(--panel2); }
+    #pickOtherGo:hover { filter: brightness(1.06); }
+    .thumb button:hover { background: rgba(0,0,0,.85); }
+    .chip button:hover { background: var(--panel2); color: var(--text); }
+    button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  }
 </style>
 </head>
 <body>
@@ -745,7 +788,18 @@ filterEl.addEventListener('input', renderSidebar);
 /* ---------- drawer ---------- */
 function openDrawer() { drawer.classList.add('show'); backdrop.classList.add('show'); refreshSidebar(); }
 function closeDrawer() { drawer.classList.remove('show'); backdrop.classList.remove('show'); }
-$('menuBtn').onclick = openDrawer;
+// desktop: hamburger collapses/expands the persistent sidebar (remembered);
+// mobile: opens the overlay drawer as before.
+const deskMQ = matchMedia('(min-width: 900px)');
+if (localStorage.getItem('pi-remote-sb') === 'closed') document.body.classList.add('sb-closed');
+$('menuBtn').onclick = () => {
+  if (deskMQ.matches) {
+    document.body.classList.toggle('sb-closed');
+    localStorage.setItem('pi-remote-sb', document.body.classList.contains('sb-closed') ? 'closed' : 'open');
+  } else {
+    openDrawer();
+  }
+};
 backdrop.onclick = closeDrawer;
 
 /* ---------- folder picker ---------- */
@@ -830,49 +884,50 @@ $('pickOtherInput').addEventListener('keydown', (e) => {
   if (e.key === 'Enter') { const v = e.target.value.trim(); if (v) pickFolder(v); }
 });
 
+async function postJSON(url, body) {
+  const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  let j = {}; try { j = await r.json(); } catch (e) {}
+  return { r, j };
+}
+// in/out flow: never silently kill a run. On 409 (agent busy) ask the human,
+// then stop and retry once.
+async function postStopAndRetry(url, body, question, ask) {
+  if (ask === undefined) ask = true;
+  let out = await postJSON(url, body);
+  if (!out.j.success && out.r.status === 409 && ask && confirm(question)) {
+    await postJSON('/api/abort', {});
+    await new Promise(res => setTimeout(res, 500));
+    out = await postJSON(url, body);
+  }
+  return out;
+}
+
 async function pickFolder(path) {
   closePicker(); closeDrawer();
   pushRecent(path);
-  try {
-    const r = await fetch('/api/new_session', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ cwd: path }),
-    });
-    const j = await r.json();
-    if (!j.success) addErrMsg('could not work in ' + path + ': ' + (j.error || r.status));
-  } catch (e) { addErrMsg('network error: ' + e); }
+  const { r, j } = await postStopAndRetry('/api/new_session', { cwd: path },
+    'Agent is running.\nStop it and switch folder?');
+  if (j.success) localStorage.setItem('pi-remote-last', j.sessionFile || '');
+  if (!j.success) addErrMsg('could not work in ' + path + ': ' + (j.error || r.status));
 }
 
 /* ---------- actions ---------- */
-async function openSession(path) {
+async function openSession(path, opts) {
+  opts = opts || {};
   closeDrawer();
   if (path === currentSession) return;
-  addSysMsg('opening session…');
-  try {
-    const r = await fetch('/api/open_session', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ path }),
-    });
-    let j = {};
-    try { j = await r.json(); } catch (e) {}
-    if (!j.success) addErrMsg('could not open session: ' + (j.error || 'HTTP ' + r.status));
-  } catch (e) {
-    addErrMsg('network error: ' + e);
-  }
+  if (!opts.silent) addSysMsg('opening session…');
+  const { r, j } = await postStopAndRetry('/api/open_session', { path },
+    'Agent is running.\nStop it and switch?', !opts.silent);
+  if (!j.success && !opts.silent) addErrMsg('could not open session: ' + (j.error || 'HTTP ' + r.status));
+  if (j.success) { localStorage.setItem('pi-remote-last', path); pushRecent(path); }
 }
 
 $('newchat').onclick = async () => {
   closeDrawer();
-  try {
-    const r = await fetch('/api/new_session', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({}),
-    });
-    const j = await r.json();
-    if (!j.success) addErrMsg('could not start session: ' + (j.error || r.status));
-  } catch (e) {
-    addErrMsg('network error: ' + e);
-  }
+  const { r, j } = await postStopAndRetry('/api/new_session', {},
+    'Agent is running.\nStop it and start a new chat?');
+  if (!j.success) addErrMsg('could not start session: ' + (j.error || r.status));
 };
 
 /* ---------- attachments ---------- */
@@ -1092,6 +1147,17 @@ document.addEventListener('visibilitychange', async () => {
 
 connect();
 loadHistory();
+
+// in/out flow: reopen the session this browser last opened, so coming back
+// lands you where you left instead of wherever the daemon happens to be.
+(async () => {
+  try {
+    const saved = localStorage.getItem('pi-remote-last');
+    if (!saved) return;
+    const st = await (await fetch('/api/state')).json();
+    if (st.sessionFile && st.sessionFile !== saved) await openSession(saved, { silent: true });
+  } catch (e) {}
+})();
 
 /* ---------- model pill ---------- */
 const modelPop = $('modelPop'), modelPill = $('modelPill'), modelName = $('modelName');

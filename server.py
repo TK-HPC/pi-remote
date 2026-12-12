@@ -319,7 +319,7 @@ async def open_session(request: Request):
         return JSONResponse({"success": False, "error": "unreadable session"}, status_code=400)
     st = await client.state()
     if st["busy"]:
-        await client.send({"type": "abort"}, wait_response=False)
+        return JSONResponse({"success": False, "error": "agent is busy — press Stop first, then switch"}, status_code=409)
     try:
         await client.ensure(cwd=meta["cwd"])
         res = await client.send({"type": "switch_session", "sessionPath": path})
@@ -357,7 +357,7 @@ async def new_session(request: Request):
         cwd = str(cp)
     st = await client.state()
     if st["busy"]:
-        await client.send({"type": "abort"}, wait_response=False)
+        return JSONResponse({"success": False, "error": "agent is busy — press Stop first, then switch"}, status_code=409)
     await client.ensure(cwd=cwd)
     res = await client.send({"type": "new_session"})
     if not res.get("success"):
