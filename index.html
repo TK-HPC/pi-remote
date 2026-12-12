@@ -414,6 +414,30 @@
 .srow .v { font-weight: 600; white-space: nowrap; flex: none; }
 #statsTokTitle { margin: 20px 0 2px; font-weight: 700; font-size: 15px; display: flex; justify-content: space-between; align-items: baseline; }
 #statsTokTitle span { color: var(--dimmer); font-weight: 400; font-size: 12.5px; }
+#thinkBtn.on { color: #D97757; }
+#thinkPop { position: fixed; left: 10px; bottom: 96px; z-index: 50; background: var(--panel); border: 1px solid var(--border); border-radius: 16px; padding: 14px 16px; width: 240px; box-shadow: 0 18px 50px rgba(0,0,0,.45); display: none; }
+#thinkPop.show { display: block; }
+.thName { font-size: 15px; font-weight: 700; }
+.thDesc { font-size: 12px; color: var(--dim); margin: 2px 0 10px; }
+#thSlider { -webkit-appearance: none; appearance: none; width: 100%; height: 4px; border-radius: 2px; background: var(--border); outline: none; margin: 8px 0 8px; }
+#thSlider::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 18px; height: 18px; border-radius: 50%; background: #fff; box-shadow: 0 1px 5px rgba(0,0,0,.4); cursor: pointer; }
+#thSlider::-moz-range-thumb { width: 18px; height: 18px; border-radius: 50%; background: #fff; border: none; box-shadow: 0 1px 5px rgba(0,0,0,.4); cursor: pointer; }
+#thSlider::-moz-range-track { height: 4px; background: var(--border); border-radius: 2px; }
+#thTicks { display: flex; justify-content: space-between; font-size: 10.5px; color: var(--dimmer); }
+#thTicks span.on { color: #D97757; font-weight: 700; }
+#workBar { display: flex; align-items: center; gap: 5px; color: var(--dim); font-size: 12.5px; padding: 2px 4px 6px; }
+#workBar[hidden] { display: none; }
+#workBar #workLbl { margin-left: 4px; }
+.wdot { width: 6px; height: 6px; border-radius: 50%; background: #D97757; animation: wpulse 1s infinite; }
+.wdot:nth-child(2) { animation-delay: .2s; }
+.wdot:nth-child(3) { animation-delay: .4s; }
+@keyframes wpulse { 0%, 100% { opacity: .25; } 50% { opacity: 1; } }
+.toolbatch { margin: 6px 0; }
+.tbHead { display: flex; gap: 6px; align-items: center; border: none; background: none; color: var(--dim); font-size: 12.5px; padding: 4px 2px; cursor: pointer; }
+.tbBody { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 4px 8px; border-left: 2px solid var(--border); padding-left: 10px; }
+.toolbatch.closed .tbBody { display: none; }
+.tbChev { transition: transform .15s; }
+.toolbatch:not(.closed) .tbChev { transform: rotate(90deg); }
 </style>
 </head>
 <body>
@@ -438,6 +462,12 @@
   </div>
 
   <div id="cmdPop"></div>
+  <div id="thinkPop">
+    <div class="thName" id="thName">—</div>
+    <div class="thDesc" id="thDesc"></div>
+    <input type="range" id="thSlider" min="0" max="3" step="1" value="0" aria-label="Thinking level">
+    <div id="thTicks"></div>
+  </div>
   <div id="statsWrap" hidden>
     <div id="statsPanel">
       <div id="statsHead">
@@ -459,10 +489,14 @@
   <footer>
     <div id="composer">
       <div id="chipsBar"></div>
+      <div id="workBar" hidden><span class="wdot"></span><span class="wdot"></span><span class="wdot"></span><span id="workLbl">thinking…</span></div>
       <textarea id="input" rows="1" placeholder="Prompt pi…" enterkeyhint="send"></textarea>
       <div id="compRow">
         <button class="action" id="attachBtn" aria-label="Attach file">
           <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a5.5 5.5 0 0 1-7.78-7.78l9.19-9.19a3.5 3.5 0 0 1 4.95 4.95l-9.2 9.19a1.5 1.5 0 0 1-2.12-2.12l8.49-8.48"/></svg>
+        </button>
+        <button class="action" id="thinkBtn" aria-label="Thinking level">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 15a8 8 0 0 1 16 0"/><path d="M12 15l3.8-3.8"/></svg>
         </button>
         <div id="compSpacer"></div>
         <button class="action" id="stop" aria-label="Stop">
@@ -548,6 +582,7 @@ function setBusy(b) {
   busy = b;
   sendBtn.disabled = b;
   stopBtn.style.display = b ? 'grid' : 'none';
+  const wb = $('workBar'); if (wb) wb.hidden = !b;
   updateDot();
 }
 
@@ -622,7 +657,8 @@ function toolChip(id, name, args) {
     el = document.createElement('div');
     el.className = 'tool';
     el.innerHTML = '<span class="tname"></span><span class="targ"></span><span class="tdur"></span>';
-    chat.appendChild(el);
+    const host = toolBatch ? toolBatch.el.querySelector('.tbBody') : chat;
+    host.appendChild(el);
     toolChips[id] = el;
   }
   el.querySelector('.tname').textContent = name;
@@ -635,7 +671,7 @@ function toolChip(id, name, args) {
 }
 
 function resetStreamState() {
-  textBlocks = {}; toolChips = {};
+  textBlocks = {}; toolChips = {}; toolBatch = null; lastEv = null;
 }
 
 function renderHistory(history) {
@@ -658,7 +694,30 @@ function renderHistory(history) {
 }
 
 /* ---------- SSE ---------- */
+let toolBatch = null, lastEv = null;
+function openBatch() {
+  if (!toolBatch || toolBatch.el.classList.contains('closed')) {
+    const el = document.createElement('div');
+    el.className = 'toolbatch';
+    el.innerHTML = '<button class="tbHead"><span class="tbCount"></span><span class="tbChev">›</span></button><div class="tbBody"></div>';
+    el.querySelector('.tbHead').onclick = () => el.classList.toggle('closed');
+    chat.appendChild(el);
+    toolBatch = { el, count: 0, names: {} };
+  }
+  return toolBatch;
+}
+function bumpBatch(name) {
+  const b = openBatch();
+  b.count++;
+  if (name) b.names[name] = (b.names[name] || 0) + 1;
+  const top = Object.entries(b.names).sort((a, x) => x[1] - a[1])[0];
+  let label;
+  if (top && top[1] === b.count) label = top[0] === 'bash' ? `ran ${b.count} commands` : `ran ${b.count} ${top[0]} calls`;
+  else label = `${b.count} tool steps`;
+  b.el.querySelector('.tbCount').textContent = label;
+}
 function handleEvent(ev) {
+  lastEv = { t: ev.type, ts: Date.now() };
   switch (ev.type) {
     case 'hello':
       esReady = ev.alive; updateDot();
@@ -672,7 +731,7 @@ function handleEvent(ev) {
       break;
     case 'text_delta': {
       let blk = textBlocks[ev.contentIndex];
-      if (!blk) { blk = textBlocks[ev.contentIndex] = addAsstMsg(); }
+      if (!blk) { blk = textBlocks[ev.contentIndex] = addAsstMsg(); if (toolBatch) toolBatch.el.classList.add('closed'); }
       blk.raw += ev.delta;
       blk.md.textContent = blk.raw;  // live plain text while streaming
       scrollBottom();
@@ -684,10 +743,10 @@ function handleEvent(ev) {
       break;
     }
     case 'tool_call':
-      if (ev.id && !toolChips[ev.id]) toolChip(ev.id, ev.toolName, ev.args);
+      if (ev.id && !toolChips[ev.id]) { toolChip(ev.id, ev.toolName, ev.args); bumpBatch(ev.toolName); }
       break;
     case 'tool_start':
-      toolChip(ev.toolCallId, ev.toolName, ev.args);
+      toolChip(ev.toolCallId, ev.toolName, ev.args); bumpBatch(ev.toolName);
       break;
     case 'tool_end': {
       const el = toolChips[ev.toolCallId];
@@ -707,6 +766,7 @@ function handleEvent(ev) {
       setBusy(false);
       // render any still-plain text as markdown
       for (const blk of Object.values(textBlocks)) renderMd(blk.md, blk.raw);
+      loadHistory();
       break;
     case 'history':
       clearStaleSys();
@@ -727,17 +787,37 @@ function handleEvent(ev) {
 function connect() {
   const es = new EventSource('/api/events');
   es.onmessage = (m) => { try { handleEvent(JSON.parse(m.data)); } catch (e) {} };
-  es.onopen = () => { esReady = true; updateDot(); syncState(); };
+  es.onopen = () => { esReady = true; updateDot(); syncState(); selfHeal(); };
   es.onerror = () => { esReady = false; updateDot(); };
 }
 
+// after a bridge/pi restart the daemon can land in a different session than
+// this browser believes it is in; quietly reopen ours when we reconnect.
+async function selfHeal() {
+  try {
+    const st = await (await fetch('/api/state')).json();
+    if (currentSession && st.sessionFile && st.sessionFile !== currentSession && !st.busy)
+      await openSession(currentSession, { silent: true });
+  } catch (e) {}
+}
+
+let lastBusyPoll = null;
 setInterval(async () => {
-  if (esReady) return;
   try {
     const s = await (await fetch('/api/state')).json();
-    esReady = s.alive; setBusy(s.busy); updateDot();
+    if (lastBusyPoll === true && s.busy === false) loadHistory();
+    lastBusyPoll = s.busy;
+    if (busy && s.busy === false) setBusy(false);
+    if (!esReady) { esReady = s.alive; setBusy(s.busy); }
   } catch (e) {}
 }, 5000);
+
+setInterval(() => {
+  if (!busy) return;
+  const lbl = $('workLbl'); if (!lbl) return;
+  const recentTool = lastEv && lastEv.t.indexOf('tool_') === 0 && Date.now() - lastEv.ts < 1500;
+  lbl.textContent = recentTool ? 'working…' : 'thinking…';
+}, 800);
 
 /* ---------- sidebar ---------- */
 const CLOSED_PROJ = new Set();
@@ -1080,7 +1160,6 @@ async function send() {
   renderChips();
   addUserMsg(message0 || '(attachments)');
   setBusy(true);
-  showThinking();
   try {
     const r = await fetch('/api/prompt', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -1269,7 +1348,7 @@ function renderStats(j) {
 }
 $('statsClose').onclick = closeStats;
 statsWrap.addEventListener('click', (e) => { if (e.target === statsWrap) closeStats(); });
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !statsWrap.hidden) closeStats(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !statsWrap.hidden) closeStats(); if (e.key === 'Escape') thinkPop.classList.remove('show'); });
 $('statsCopy').onclick = async () => {
   const j = lastStats; if (!j) return;
   const t = j.tokens || {};
@@ -1283,6 +1362,52 @@ $('statsCopy').onclick = async () => {
   } catch (e) { btn.innerHTML = '<span style="font-size:12px">failed</span>'; }
   setTimeout(() => { btn.innerHTML = orig; }, 1200);
 };
+
+/* ---------- thinking level slider ---------- */
+const thinkBtn = $('thinkBtn'), thinkPop = $('thinkPop');
+const thSlider = $('thSlider');
+const THINK_META = {
+  off: ["Don't think", 'Fastest replies'],
+  low: ['Think a little', 'For deeper questions'],
+  medium: ['Think', 'Balanced depth'],
+  high: ['Think harder', 'For analysis and research'],
+};
+let thinkLevels = [], thinkCurrent = null;
+function updateThinkBtn() { thinkBtn.classList.toggle('on', !!thinkCurrent && thinkCurrent !== 'off'); }
+function renderThink() {
+  const n = thinkLevels.length || 1;
+  const idx = Math.max(0, thinkLevels.indexOf(thinkCurrent));
+  thSlider.max = n - 1; thSlider.value = idx;
+  const meta = THINK_META[thinkCurrent] || [thinkCurrent || '—', ''];
+  $('thName').textContent = meta[0];
+  $('thDesc').textContent = meta[1];
+  $('thTicks').innerHTML = thinkLevels.map((lv) => `<span class="${lv === thinkCurrent ? 'on' : ''}">${lv}</span>`).join('');
+}
+async function setThink(level) {
+  try {
+    const j = await (await fetch('/api/thinking', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ level }),
+    })).json();
+    if (j.success) { thinkCurrent = level; renderThink(); updateThinkBtn(); }
+    else addSysMsg('thinking: ' + (j.error || 'failed'));
+  } catch (e) { addSysMsg('thinking failed: ' + e); }
+}
+thSlider.oninput = () => { const lv = thinkLevels[+thSlider.value]; if (lv != null && lv !== thinkCurrent) setThink(lv); };
+thinkBtn.onclick = async () => {
+  if (thinkPop.classList.contains('show')) { thinkPop.classList.remove('show'); return; }
+  thinkPop.classList.add('show');
+  try {
+    const j = await (await fetch('/api/thinking')).json();
+    thinkLevels = j.levels || []; thinkCurrent = j.current; renderThink();
+  } catch (e) {}
+};
+document.addEventListener('click', (e) => {
+  if (!thinkPop.classList.contains('show')) return;
+  if (thinkPop.contains(e.target) || thinkBtn.contains(e.target)) return;
+  thinkPop.classList.remove('show');
+});
+fetch('/api/thinking').then((r) => r.json()).then((j) => { thinkCurrent = j.current; updateThinkBtn(); }).catch(() => {});
 </script>
 </body>
 </html>

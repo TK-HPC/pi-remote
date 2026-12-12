@@ -318,7 +318,7 @@ async def handle_client(reader: asyncio.StreamReader, writer: asyncio.StreamWrit
 async def main():
     if SOCK.exists():
         SOCK.unlink()
-    server = await asyncio.start_unix_server(handle_client, path=str(SOCK))
+    server = await asyncio.start_unix_server(handle_client, path=str(SOCK), limit=64 * 1024 * 1024)
     print(f"pi-bridge listening on {SOCK}", flush=True)
     asyncio.create_task(bridge.ensure())  # warm start pi in background
     async with server:

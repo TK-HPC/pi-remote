@@ -315,6 +315,28 @@ async def compact(request: Request):
     return {"success": bool(r and r.get("success")), "error": (r or {}).get("error")}
 
 
+@app.get("/api/thinking")
+async def thinking_get():
+    lv = await client.send({"type": "get_available_thinking_levels"})
+    st = await client.send({"type": "get_state"})
+    levels = ((lv or {}).get("data") or {}).get("levels") or []
+    current = ((st or {}).get("data") or {}).get("thinkingLevel")
+    return {"levels": levels, "current": current}
+
+
+@app.post("/api/thinking")
+async def thinking_set(request: Request):
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    level = body.get("level")
+    if not level:
+        return {"success": False, "error": "level required"}
+    r = await client.send({"type": "set_thinking_level", "level": level})
+    return {"success": bool(r and r.get("success")), "error": (r or {}).get("error")}
+
+
 @app.post("/api/set_model")
 async def set_model(request: Request):
     body = {}
