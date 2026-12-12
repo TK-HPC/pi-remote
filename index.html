@@ -425,9 +425,14 @@
 #thSlider::-moz-range-track { height: 4px; background: var(--border); border-radius: 2px; }
 #thTicks { display: flex; justify-content: space-between; font-size: 10.5px; color: var(--dimmer); }
 #thTicks span.on { color: #D97757; font-weight: 700; }
-#workBar { display: flex; align-items: center; gap: 5px; color: var(--dim); font-size: 12.5px; padding: 2px 4px 6px; }
+#workBar { display: inline-flex; align-items: center; gap: 7px; margin-left: 6px; font-size: 12.5px; color: var(--dim); animation: wbIn .22s ease; }
 #workBar[hidden] { display: none; }
-#workBar #workLbl { margin-left: 4px; }
+#workBar #workLbl { letter-spacing: .2px; }
+@keyframes wbIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.uimgs { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; margin-top: 6px; }
+.uimg { width: 88px; height: 88px; object-fit: cover; border-radius: 10px; cursor: pointer; display: block; }
+.lightbox { position: fixed; inset: 0; background: rgba(0,0,0,.88); display: flex; align-items: center; justify-content: center; z-index: 300; padding: 12px; }
+.lightbox img { max-width: 96vw; max-height: 94vh; border-radius: 10px; }
 .wdot { width: 6px; height: 6px; border-radius: 50%; background: #D97757; animation: wpulse 1s infinite; }
 .wdot:nth-child(2) { animation-delay: .2s; }
 .wdot:nth-child(3) { animation-delay: .4s; }
@@ -489,7 +494,6 @@
   <footer>
     <div id="composer">
       <div id="chipsBar"></div>
-      <div id="workBar" hidden><span class="wdot"></span><span class="wdot"></span><span class="wdot"></span><span id="workLbl">thinking…</span></div>
       <textarea id="input" rows="1" placeholder="Prompt pi…" enterkeyhint="send"></textarea>
       <div id="compRow">
         <button class="action" id="attachBtn" aria-label="Attach file">
@@ -498,6 +502,7 @@
         <button class="action" id="thinkBtn" aria-label="Thinking level">
           <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 15a8 8 0 0 1 16 0"/><path d="M12 15l3.8-3.8"/></svg>
         </button>
+        <div id="workBar" hidden><span class="wdot"></span><span class="wdot"></span><span class="wdot"></span><span id="workLbl">thinking…</span></div>
         <div id="compSpacer"></div>
         <button class="action" id="stop" aria-label="Stop">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
@@ -599,12 +604,33 @@ function setTitles(sessName, cwd) {
 /* ---------- chat rendering ---------- */
 function clearEmpty() { const e = $('empty'); if (e) e.remove(); }
 
-function addUserMsg(text) {
+function addUserMsg(text, images) {
   clearEmpty();
   const el = document.createElement('div');
   el.className = 'msg-user';
   el.textContent = text;
+  if (images && images.length) {
+    const grid = document.createElement('div');
+    grid.className = 'uimgs';
+    for (const im of images) {
+      const img = document.createElement('img');
+      img.className = 'uimg';
+      img.src = 'data:' + (im.mime || 'image/png') + ';base64,' + im.data;
+      img.onclick = () => openLightbox(img.src);
+      grid.appendChild(img);
+    }
+    el.appendChild(grid);
+  }
   chat.appendChild(el); scrollBottom();
+}
+function openLightbox(src) {
+  const ov = document.createElement('div');
+  ov.className = 'lightbox';
+  const img = document.createElement('img');
+  img.src = src;
+  ov.appendChild(img);
+  ov.onclick = () => ov.remove();
+  document.body.appendChild(ov);
 }
 
 function addAsstMsg() {
@@ -657,8 +683,8 @@ function toolChip(id, name, args) {
     el = document.createElement('div');
     el.className = 'tool';
     el.innerHTML = '<span class="tname"></span><span class="targ"></span><span class="tdur"></span>';
-    const host = toolBatch ? toolBatch.el.querySelector('.tbBody') : chat;
-    host.appendChild(el);
+    const b = openBatch();
+    b.el.querySelector('.tbBody').appendChild(el);
     toolChips[id] = el;
   }
   el.querySelector('.tname').textContent = name;
@@ -683,7 +709,7 @@ function renderHistory(history) {
   }
   clearEmpty();
   for (const m of history) {
-    if (m.role === 'user') addUserMsg(m.text);
+    if (m.role === 'user') addUserMsg(m.text, m.images);
     else if (m.role === 'assistant') {
       const a = addAsstMsg();
       a.raw = m.text;
@@ -711,6 +737,9 @@ function bumpBatch(name) {
   b.count++;
   if (name) b.names[name] = (b.names[name] || 0) + 1;
   const top = Object.entries(b.names).sort((a, x) => x[1] - a[1])[0];
+  const head = b.el.querySelector('.tbHead');
+  if (b.count === 1) { head.style.display = 'none'; return; }
+  head.style.display = '';
   let label;
   if (top && top[1] === b.count) label = top[0] === 'bash' ? `ran ${b.count} commands` : `ran ${b.count} ${top[0]} calls`;
   else label = `${b.count} tool steps`;
@@ -1158,7 +1187,7 @@ async function send() {
   input.value = ''; input.style.height = 'auto';
   attachments = [];
   renderChips();
-  addUserMsg(message0 || '(attachments)');
+  addUserMsg(message0 || '(attachments)', images.map(i => ({ mime: i.mimeType, data: i.data })));
   setBusy(true);
   try {
     const r = await fetch('/api/prompt', {

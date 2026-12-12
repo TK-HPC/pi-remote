@@ -413,8 +413,18 @@ async def _session_payload():
     if msgs_res.get("success"):
         for msg in (msgs_res.get("data") or {}).get("messages", []):
             text = message_text(msg)
-            if text:
-                history.append({"role": msg.get("role"), "text": text})
+            entry = {"role": msg.get("role"), "text": text}
+            if msg.get("role") == "user":
+                content = msg.get("content")
+                imgs = [
+                    {"mime": b.get("mimeType", "image/png"), "data": b["data"]}
+                    for b in (content if isinstance(content, list) else [])
+                    if isinstance(b, dict) and b.get("type") == "image" and b.get("data")
+                ]
+                if imgs:
+                    entry["images"] = imgs
+            if text or entry.get("images"):
+                history.append(entry)
     st = await client.state()
     sf, missing = resolve_session_file(st)
     if sf and Path(sf).exists():
