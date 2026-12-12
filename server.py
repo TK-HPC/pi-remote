@@ -10,7 +10,9 @@
 import asyncio
 import base64
 import json
+import mimetypes
 import os
+import re
 import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
@@ -565,6 +567,57 @@ async def events(request: Request):
 
     return StreamingResponse(stream(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+# --- local file serving (for chat images/videos): allowlisted dirs + Range support ---
+FILE_ROOTS = [Path(r).resolve() for r in
+              ("/home/ray/media", "/home/ray/Project", "/home/ray/.scratchpad", "/tmp")]
+MEDIA_TYPES = {".mp4": "video/mp4", ".webm": "video/webm", ".mov": "video/quicktime",
+               ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png",
+               ".gif": "image/gif", ".webp": "image/webp", ".mp3": "audio/mpeg",
+               ".wav": "audio/wav", ".vtt": "text/vtt"}
+
+@app.api_route("/api/file", methods=["GET", "HEAD"])
+async def serve_file(path: str, request: Request):
+    p = Path(path).resolve()
+    if not any(p == root or str(p).startswith(str(root) + os.sep) for root in FILE_ROOTS):
+        return JSONResponse({"error": "path not allowed"}, status_code=403)
+    if not p.is_file():
+        return JSONResponse({"error": "not found"}, status_code=404)
+    size = p.stat().st_size
+    mime = MEDIA_TYPES.get(p.suffix.lower()) or mimetypes.guess_type(str(p))[0] or "application/octet-stream"
+    start, end, status = 0, size - 1, 200
+    headers = {"Accept-Ranges": "bytes"}
+    rng = request.headers.get("range")
+    if rng:
+        m = re.match(r"bytes=(\d*)-(\d*)", rng)
+        if m and (m.group(1) or m.group(2)):
+            if m.group(1):
+                start = int(m.group(1))
+                if m.group(2):
+                    end = min(int(m.group(2)), size - 1)
+            else:
+                start = max(size - int(m.group(2)), 0)  # suffix range: bytes=-N
+            if start > end or start >= size:
+                return JSONResponse({"error": "range not satisfiable"}, status_code=416,
+                                    headers={"Content-Range": f"bytes */{size}"})
+            status = 206
+            headers["Content-Range"] = f"bytes {start}-{end}/{size}"
+    length = end - start + 1
+
+    def iter_file():
+        with open(p, "rb") as f:
+            f.seek(start)
+            remaining = length
+            while remaining > 0:
+                chunk = f.read(min(256 * 1024, remaining))
+                if not chunk:
+                    break
+                remaining -= len(chunk)
+                yield chunk
+
+    return StreamingResponse(iter_file(), status_code=status, media_type=mime,
+                             headers={**headers, "Content-Length": str(length)})
 
 
 if __name__ == "__main__":
