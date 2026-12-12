@@ -1006,30 +1006,38 @@ function readAsB64(file) {
 }
 
 $('attachBtn').onclick = () => fileInput.click();
-fileInput.onchange = async () => {
-  for (const file of fileInput.files) {
-    if (file.size > 25 * 1024 * 1024) { addErrMsg(file.name + ' is too large (max 25MB)'); continue; }
-    if (file.type.startsWith('image/')) {
-      try {
-        const b64 = await readAsB64(file);
-        attachments.push({ name: file.name, mime: file.type, b64, size: file.size });
-      } catch (e) { addErrMsg('could not read ' + file.name); }
-    } else {
-      try {
-        const b64 = await readAsB64(file);
-        const r = await fetch('/api/attach', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ name: file.name, data: b64 }),
-        });
-        const j = await r.json();
-        if (!j.success) addErrMsg('upload failed: ' + (j.error || r.status));
-        else attachments.push({ name: file.name, path: j.path, size: file.size });
-      } catch (e) { addErrMsg('upload failed: ' + e); }
-    }
+async function addFile(file) {
+  if (file.size > 25 * 1024 * 1024) { addErrMsg(file.name + ' is too large (max 25MB)'); return; }
+  if (file.type.startsWith('image/')) {
+    try {
+      const b64 = await readAsB64(file);
+      attachments.push({ name: file.name, mime: file.type, b64, size: file.size });
+    } catch (e) { addErrMsg('could not read ' + file.name); }
+  } else {
+    try {
+      const b64 = await readAsB64(file);
+      const r = await fetch('/api/attach', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: file.name, data: b64 }),
+      });
+      const j = await r.json();
+      if (!j.success) addErrMsg('upload failed: ' + (j.error || r.status));
+      else attachments.push({ name: file.name, path: j.path, size: file.size });
+    } catch (e) { addErrMsg('upload failed: ' + e); }
   }
+}
+fileInput.onchange = async () => {
+  for (const file of fileInput.files) await addFile(file);
   fileInput.value = '';
   renderChips();
 };
+document.addEventListener('paste', async (e) => {
+  const files = e.clipboardData && e.clipboardData.files;
+  if (!files || !files.length) return;
+  e.preventDefault();
+  for (const file of files) await addFile(file);
+  renderChips();
+});
 
 /* ---------- sending ---------- */
 async function send() {
