@@ -211,7 +211,7 @@
     background: var(--panel); border: 1px solid var(--border); border-radius: 9px;
     padding: 10px 12px; overflow-x: auto; font-size: 12.5px; margin: 0 0 10px;
   }
-  .msg-asst .md img { max-width: min(100%, 460px); max-height: 340px; border-radius: 10px; border: 1px solid var(--border); display: block; margin: 4px 0 10px; }
+  .msg-asst .md img { max-width: min(100%, 460px); max-height: 340px; border-radius: 10px; border: 1px solid var(--border); display: block; margin: 4px 0 10px; cursor: zoom-in; }
   .msg-asst .md code {
     font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: .92em;
     background: var(--panel); border-radius: 5px; padding: 1px 5px;
@@ -562,6 +562,7 @@ const chat = $('chat'), input = $('input'), sendBtn = $('send'), stopBtn = $('st
 
 let busy = false, esReady = false;
 let queued = [];
+let genChars = 0, genStart = 0;
 let currentCwd = null, currentSession = null;
 let textBlocks = {}, toolChips = {};
 let projectsData = [];
@@ -641,6 +642,11 @@ function openLightbox(src) {
   ov.onclick = () => ov.remove();
   document.body.appendChild(ov);
 }
+// zoom assistant-message images (rendered by marked, so delegate)
+chat.addEventListener('click', (e) => {
+  const im = e.target.closest ? e.target.closest('.msg-asst .md img') : null;
+  if (im) openLightbox(im.src);
+});
 
 function addAsstMsg() {
   clearEmpty();
@@ -765,12 +771,15 @@ function handleEvent(ev) {
     case 'agent_start':
       clearStaleSys();
       resetStreamState();
+      genChars = 0; genStart = 0;
       setBusy(true);
       break;
     case 'text_delta': {
       let blk = textBlocks[ev.contentIndex];
       if (!blk) { blk = textBlocks[ev.contentIndex] = addAsstMsg(); if (toolBatch) toolBatch.el.classList.add('closed'); }
       blk.raw += ev.delta;
+      genChars += ev.delta.length;
+      if (!genStart) genStart = Date.now();
       blk.md.textContent = blk.raw;  // live plain text while streaming
       scrollBottom();
       break;
@@ -855,7 +864,12 @@ setInterval(() => {
   if (!busy) return;
   const lbl = $('workLbl'); if (!lbl) return;
   const recentTool = lastEv && lastEv.t.indexOf('tool_') === 0 && Date.now() - lastEv.ts < 1500;
-  lbl.textContent = recentTool ? 'working…' : 'thinking…';
+  let txt = recentTool ? 'working…' : 'thinking…';
+  if (genChars && genStart) {
+    const tps = (genChars / 4) / ((Date.now() - genStart) / 1000);
+    if (tps > 0.5) txt += ' · ~' + tps.toFixed(0) + ' tok/s';
+  }
+  lbl.textContent = txt;
 }, 800);
 
 /* ---------- sidebar ---------- */
