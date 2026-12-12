@@ -7,6 +7,17 @@ as a child process and bridges it to the browser: your prompts go in over HTTP, 
 agent's streaming replies, tool calls, and errors come back over Server-Sent Events.
 No build step, no frontend framework — one HTML file, one Python file.
 
+![pi-remote on desktop](screenshot-desktop.png)
+
+## Use it on your phone
+
+The UI works great on a phone. Open the server in **Safari**, then tap
+**Share → Add to Home Screen** — it installs and runs like a native app.
+The phone needs to be able to reach the server (same LAN or a tunnel), since
+it binds to `127.0.0.1` by default.
+
+<img src="screenshot.png" width="280" alt="pi-remote on iPhone">
+
 ## Features
 
 - **Live chat streaming** — text deltas render as they arrive; tool calls show name +
