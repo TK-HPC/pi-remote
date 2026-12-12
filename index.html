@@ -319,6 +319,12 @@
   #send { background: var(--accent); color: #fff; }
   #send:active { filter: brightness(.92); background: var(--accent); }
   #send:disabled { opacity: .35; }
+  #queueBar { display: flex; flex-direction: column; gap: 4px; padding: 0 2px 6px; }
+  #queueBar[hidden] { display: none; }
+  .q-row { display: flex; align-items: center; gap: 6px; font-size: 12px; background: rgba(128,128,128,.12); border-radius: 8px; padding: 4px 8px; }
+  .q-txt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: .8; }
+  .q-x { background: none; border: none; color: inherit; cursor: pointer; font-size: 14px; line-height: 1; padding: 0 2px; opacity: .6; }
+  .q-x:hover { opacity: 1; }
   #stop { background: var(--err); color: #fff; display: none; }
   .pill {
     display: flex; align-items: center; gap: 6px; flex: none;
@@ -494,6 +500,7 @@
   <footer>
     <div id="composer">
       <div id="chipsBar"></div>
+      <div id="queueBar" hidden></div>
       <textarea id="input" rows="1" placeholder="Prompt pi…" enterkeyhint="send"></textarea>
       <div id="compRow">
         <button class="action" id="attachBtn" aria-label="Attach file">
@@ -556,6 +563,7 @@ const chat = $('chat'), input = $('input'), sendBtn = $('send'), stopBtn = $('st
       projlist = $('projlist'), filterEl = $('filter'), junkEl = $('showJunk');
 
 let busy = false, esReady = false;
+let queued = [];
 let currentCwd = null, currentSession = null;
 let textBlocks = {}, toolChips = {};
 let projectsData = [];
@@ -588,7 +596,7 @@ async function syncState() {
 }
 function setBusy(b) {
   busy = b;
-  sendBtn.disabled = b;
+  // send stays enabled while busy — new messages queue (terminal-style)
   stopBtn.style.display = b ? 'grid' : 'none';
   const wb = $('workBar'); if (wb) wb.hidden = !b;
   updateDot();
@@ -838,6 +846,7 @@ setInterval(async () => {
   try {
     const s = await (await fetch('/api/state')).json();
     if (lastBusyPoll === true && s.busy === false) loadHistory();
+    if (lastBusyPoll === true && s.busy === false && queued.length) flushQueue();
     lastBusyPoll = s.busy;
     if (busy && s.busy === false) setBusy(false);
     if (!esReady) { esReady = s.alive; setBusy(s.busy); }
@@ -1160,7 +1169,6 @@ document.addEventListener('paste', async (e) => {
 
 /* ---------- sending ---------- */
 async function send() {
-  if (busy) return;
   cmdPop.classList.remove('show');
   const message0 = input.value.trim();
   const images = attachments.filter(a => a.b64).map(a => ({ type: 'image', data: a.b64, mimeType: a.mime }));
@@ -1189,14 +1197,27 @@ async function send() {
     if (cmd === 'stats') { input.value = ''; input.style.height = 'auto'; cmdPop.classList.remove('show'); openStats(); return; }
     if (cmd === 'stop') { input.value = ''; stopBtn.click(); return; }
   }
+  if (busy) {
+    queued.push({ id: Date.now() + '-' + queued.length, message0, images, files });
+    input.value = ''; input.style.height = 'auto';
+    attachments = [];
+    renderChips();
+    renderQueue();
+    addSysMsg('queued — sends when the current turn settles');
+    return;
+  }
+  input.value = ''; input.style.height = 'auto';
+  attachments = [];
+  renderChips();
+  await deliver(message0, images, files);
+}
+
+async function deliver(message0, images, files) {
   let message = message0;
   if (files.length) {
     message += (message ? '\n\n' : '') + 'Attached files on this machine (read them if useful):\n' +
       files.map(f => '- ' + f.path).join('\n');
   }
-  input.value = ''; input.style.height = 'auto';
-  attachments = [];
-  renderChips();
   addUserMsg(message0 || '(attachments)', images.map(i => ({ mime: i.mimeType, data: i.data })));
   setBusy(true);
   try {
@@ -1215,6 +1236,31 @@ async function send() {
     hideThinking();
     addErrMsg('network error: ' + e); setBusy(false);
   }
+}
+
+function renderQueue() {
+  const bar = $('queueBar');
+  bar.innerHTML = '';
+  bar.hidden = !queued.length;
+  for (const q of queued) {
+    const row = document.createElement('div');
+    row.className = 'q-row';
+    row.innerHTML = '<span aria-hidden="true">⏳</span><span class="q-txt"></span>' +
+      '<button class="q-x" aria-label="Remove from queue">×</button>';
+    row.querySelector('.q-txt').textContent = q.message0 || '(attachments)';
+    row.querySelector('.q-x').onclick = () => {
+      queued = queued.filter(x => x.id !== q.id);
+      renderQueue();
+    };
+    bar.appendChild(row);
+  }
+}
+
+async function flushQueue() {
+  if (busy || !queued.length) return;
+  const q = queued.shift();
+  renderQueue();
+  await deliver(q.message0, q.images, q.files);
 }
 
 sendBtn.onclick = send;
