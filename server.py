@@ -58,6 +58,18 @@ def resolve_session_file(st):
 TRUNCATE = 2000  # max chars kept for tool args / partial results
 MAX_SCAN_BYTES = 8 * 1024 * 1024  # cap per session file when scanning
 
+JUNK_EXACT = {"pong", "ping", "yo", "hey", "hello", "hi", "test", "ok", "continue", "auto-start ok"}
+
+
+def _is_junk(size: int, first_user: str | None) -> bool:
+    """Tiny probe/test sessions (pong tests, 'Yo', 'Continue') — hidden by default in the UI."""
+    if size >= 30_000:
+        return False
+    fu = (first_user or "").strip().lower()
+    if fu in JUNK_EXACT:
+        return True
+    return fu.startswith(("reply with", "reply exactly", "count from"))
+
 
 def clip(value, limit=TRUNCATE):
     if isinstance(value, str):
@@ -115,6 +127,7 @@ def scan_session_file(path: Path) -> dict | None:
                 meta["firstUser"] = (message_text(msg) or "")[:120]
     if meta["id"] is None:
         return None
+    meta["junk"] = _is_junk(path.stat().st_size, meta["firstUser"])
     return meta
 
 
@@ -142,6 +155,7 @@ def list_projects() -> list[dict]:
             proj["sessions"].append({
                 "path": meta["path"], "id": meta["id"], "name": meta["name"],
                 "firstUser": meta["firstUser"], "mtime": meta["mtime"],
+                "junk": meta.get("junk", False),
             })
     result = []
     for proj in projects.values():

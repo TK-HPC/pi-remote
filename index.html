@@ -542,6 +542,9 @@
       <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M6 9l6 6 6-6"/></svg>
     </button>
     <input id="filter" placeholder="Filter sessions…" autocomplete="off">
+    <label id="junkRow" style="display:flex;align-items:center;gap:6px;padding:4px 10px 8px;font-size:11px;opacity:.65;cursor:pointer;">
+      <input type="checkbox" id="showJunk" style="accent-color:currentColor;"> show junk sessions
+    </label>
   </div>
   <div id="projlist"></div>
 </aside>
@@ -550,7 +553,7 @@
 const $ = (id) => document.getElementById(id);
 const chat = $('chat'), input = $('input'), sendBtn = $('send'), stopBtn = $('stop'),
       dot = $('dot'), drawer = $('drawer'), backdrop = $('backdrop'),
-      projlist = $('projlist'), filterEl = $('filter');
+      projlist = $('projlist'), filterEl = $('filter'), junkEl = $('showJunk');
 
 let busy = false, esReady = false;
 let currentCwd = null, currentSession = null;
@@ -866,7 +869,8 @@ function renderSidebar() {
   let shown = 0;
   for (const proj of projectsData) {
     const sessions = proj.sessions.filter(s =>
-      !q || sessionLabel(s).toLowerCase().includes(q) || proj.name.toLowerCase().includes(q));
+      (junkEl.checked || !s.junk || s.path === currentSession) &&
+      (!q || sessionLabel(s).toLowerCase().includes(q) || proj.name.toLowerCase().includes(q)));
     if (!sessions.length) continue;
     shown += sessions.length;
     const group = document.createElement('div');
@@ -889,7 +893,8 @@ function renderSidebar() {
     list.className = 'sessions';
     for (const s of sessions) {
       const row = document.createElement('button');
-      row.className = 'sess-row' + (s.path === currentSession ? ' active' : '');
+      row.className = 'sess-row' + (s.path === currentSession ? ' active' : '') + (s.junk ? ' junk' : '');
+      if (s.junk) row.style.opacity = '.5';
       row.innerHTML = '<span class="sname"></span><span class="when"></span>';
       row.querySelector('.sname').textContent = sessionLabel(s);
       row.querySelector('.when').textContent = timeAgo(s.mtime * 1000);
@@ -919,6 +924,11 @@ async function refreshSidebar() {
 }
 
 filterEl.addEventListener('input', renderSidebar);
+junkEl.checked = localStorage.getItem('pi-remote-show-junk') === '1';
+junkEl.addEventListener('change', () => {
+  localStorage.setItem('pi-remote-show-junk', junkEl.checked ? '1' : '0');
+  renderSidebar();
+});
 
 /* ---------- drawer ---------- */
 function openDrawer() { drawer.classList.add('show'); backdrop.classList.add('show'); refreshSidebar(); }
