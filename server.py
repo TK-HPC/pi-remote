@@ -10,6 +10,7 @@
 import asyncio
 import base64
 import json
+import os
 import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
@@ -37,37 +38,6 @@ def clip(value, limit=TRUNCATE):
     if isinstance(value, list):
         return [clip(v, limit) for v in value[:20]]
     return value
-
-
-def light_event(event: dict) -> dict | None:
-    """Filter the RPC event stream down to what the UI needs."""
-    etype = event.get("type")
-    if etype == "agent_start":
-        return {"type": "agent_start"}
-    if etype == "agent_settled":
-        return {"type": "agent_settled", "aborted": event.get("aborted", False)}
-    if etype == "message_update":
-        upd = event.get("assistantMessageEvent") or {}
-        utype = upd.get("type")
-        if utype == "text_delta":
-            return {"type": "text_delta", "contentIndex": upd.get("contentIndex"), "delta": upd.get("delta", "")}
-        if utype == "text_end":
-            return {"type": "text_end", "contentIndex": upd.get("contentIndex"), "content": upd.get("content", "")}
-        if utype == "toolcall_end":
-            tc = upd.get("toolCall") or {}
-            return {"type": "tool_call", "id": tc.get("id"), "toolName": tc.get("toolName"),
-                    "args": clip(tc.get("arguments"))}
-        if utype == "error":
-            return {"type": "stream_error", "reason": upd.get("reason"), "error": clip(upd.get("error"))}
-        return None
-    if etype == "tool_execution_start":
-        return {"type": "tool_start", "toolCallId": event.get("toolCallId"),
-                "toolName": event.get("toolName"), "args": clip(event.get("args"))}
-    if etype == "tool_execution_end":
-        return {"type": "tool_end", "toolCallId": event.get("toolCallId"),
-                "toolName": event.get("toolName"), "isError": event.get("isError", False),
-                "durationMs": event.get("durationMs"), "result": clip(event.get("result"))}
-    return None
 
 
 def message_text(msg: dict) -> str | None:
@@ -153,188 +123,51 @@ def list_projects() -> list[dict]:
     return result
 
 
-class PiBridge:
-    def __init__(self):
-        self.proc: asyncio.subprocess.Process | None = None
-        self.reader_task: asyncio.Task | None = None
-        self.subscribers: list[asyncio.Queue] = []
-        self.pending: dict[str, asyncio.Future] = {}
-        self._id = 0
-        self.busy = False
-        self._restarting = False
-        self.cwd = str(WORKDIR)
-        self.session_file: str | None = None
-        self.session_name: str | None = None
-        self.model: dict | None = None
-        self.last_error: str | None = None
+SOCK = Path(f"/run/user/{os.getuid()}/pi-remote-bridge.sock")
 
-    @property
-    def alive(self) -> bool:
-        return self.proc is not None and self.proc.returncode is None
+
+class DaemonClient:
+    """Thin client talking to bridge.py over the unix socket."""
+
+    async def _call(self, msg: dict, timeout: float = 30):
+        reader, writer = await asyncio.open_unix_connection(str(SOCK), limit=64 * 1024 * 1024)
+        try:
+            writer.write((json.dumps(msg) + "\n").encode())
+            await writer.drain()
+            line = await asyncio.wait_for(reader.readline(), timeout)
+            return json.loads(line) if line else {"ok": False, "error": "daemon closed"}
+        finally:
+            try:
+                writer.close()
+            except Exception:
+                pass
+
+    async def send(self, command: dict, wait_response=True, timeout=15):
+        r = await self._call({"op": "send", "command": command, "wait": wait_response,
+                              "timeout": timeout}, timeout + 10)
+        if not r.get("ok"):
+            return {"success": False, "error": r.get("error", "daemon error")}
+        return r.get("result") or {"success": True}
+
+    async def state(self) -> dict:
+        r = await self._call({"op": "state"}, 10)
+        if r.get("ok"):
+            return r["state"]
+        return {"alive": False, "busy": False, "lastError": "bridge unreachable",
+                "cwd": str(WORKDIR), "sessionFile": None, "sessionName": None, "model": None}
 
     async def ensure(self, cwd: str | None = None):
-        """Ensure pi is running, in `cwd` if given (restarts if different)."""
-        if cwd and self.alive and cwd != self.cwd:
-            await self._kill()
-        if self.alive:
-            return
-        self.cwd = cwd or self.cwd
-        self._restarting = False
-        self.last_error = None
-        self.proc = await asyncio.create_subprocess_exec(
-            PI_BIN, "--mode", "rpc",
-            cwd=self.cwd,
-            stdin=asyncio.subprocess.PIPE,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.DEVNULL,
-            limit=64 * 1024 * 1024,
-        )
-        self.reader_task = asyncio.create_task(self._read_loop())
-        state = await self.send({"type": "get_state"}, wait_response=True)
-        if state.get("success"):
-            self._apply_state(state.get("data") or {})
+        r = await self._call({"op": "ensure", "cwd": cwd}, 30)
+        if not r.get("ok"):
+            raise RuntimeError(r.get("error", "ensure failed"))
 
-    async def _kill(self):
-        self._restarting = True
-        self.busy = False
-        task = self.reader_task
-        if self.proc and self.proc.returncode is None:
-            try:  # cancel in-flight work so pi can exit promptly
-                self.proc.stdin.write(b'{"type":"abort"}\n')
-                await self.proc.stdin.drain()
-            except Exception:
-                pass
-            try:
-                self.proc.stdin.close()
-            except Exception:
-                pass
-            try:
-                await asyncio.wait_for(self.proc.wait(), timeout=3)
-            except asyncio.TimeoutError:
-                self.proc.kill()
-                await self.proc.wait()
-        self.proc = None
-        self.reader_task = None
-        # wait for the old read loop to finish BEFORE ensure() clears the
-        # restarting flag, so its EOF never broadcasts a fake "pi died"
-        if task is not None and not task.done():
-            try:
-                await asyncio.wait_for(task, timeout=3)
-            except asyncio.TimeoutError:
-                task.cancel()
-            except Exception:
-                pass  # reader crashed on a malformed line; not fatal here
-
-    def _apply_state(self, data: dict):
-        self.session_file = data.get("sessionFile") or self.session_file
-        self.session_name = data.get("sessionName") or self.session_name
-        if data.get("model"):
-            self.model = data.get("model")
-
-    async def send(self, command: dict, wait_response=False, timeout=15.0):
-        await self.ensure()
-        self._id += 1
-        command["id"] = f"cmd-{self._id}"
-        future = None
-        if wait_response:
-            future = asyncio.get_running_loop().create_future()
-            self.pending[command["id"]] = future
-        assert self.proc and self.proc.stdin
-        self.proc.stdin.write((json.dumps(command) + "\n").encode())
-        await self.proc.stdin.drain()
-        if future:
-            try:
-                return await asyncio.wait_for(future, timeout)
-            except asyncio.TimeoutError:
-                return {"success": False, "error": "timed out waiting for pi"}
-            finally:
-                self.pending.pop(command["id"], None)
-        return {"success": True, "id": command["id"]}
-
-    async def _read_loop(self):
-        proc = self.proc
-        assert proc and proc.stdout
-        while True:
-            try:
-                line = await proc.stdout.readline()
-            except (ValueError, OSError):
-                # oversized/malformed line killed the stream; restart pi
-                try:
-                    proc.kill()
-                except Exception:
-                    pass
-                break
-            if not line:
-                break
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                record = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            rtype = record.get("type")
-            if rtype == "response":
-                fut = self.pending.get(record.get("id"))
-                if fut and not fut.done():
-                    fut.set_result(record)
-                if not record.get("success"):
-                    self.last_error = record.get("error")
-                continue
-            if rtype == "agent_start":
-                self.busy = True
-            elif rtype == "agent_settled":
-                self.busy = False
-            light = light_event(record)
-            if light is not None:
-                for q in list(self.subscribers):
-                    if q.qsize() < 500:
-                        q.put_nowait(light)
-        # EOF reached. Only treat it as a crash if this reader still owns the
-        # current process; after an intentional restart a stale reader would
-        # otherwise clobber the fresh process and emit a fake pi_died.
-        if self.proc is not proc or self._restarting:
-            return  # stale reader after an intentional restart
-        self.proc = None
-        self.busy = False
-        for fut in self.pending.values():
-            if not fut.done():
-                fut.set_result({"success": False, "error": "pi exited"})
-        self.pending.clear()
-        self.broadcast({"type": "pi_died"})
-
-        def _auto_restart():
-            asyncio.ensure_future(self.ensure())
-        asyncio.get_running_loop().call_later(1.0, _auto_restart)
-
-    def broadcast(self, event: dict):
-        for q in list(self.subscribers):
-            q.put_nowait(event)
-
-    def subscribe(self) -> asyncio.Queue:
-        q: asyncio.Queue = asyncio.Queue()
-        self.subscribers.append(q)
-        return q
-
-    def unsubscribe(self, q: asyncio.Queue):
-        if q in self.subscribers:
-            self.subscribers.remove(q)
-
-    async def shutdown(self):
-        await self._kill()
+    async def broadcast(self, event: dict):
+        await self._call({"op": "broadcast", "event": event}, 10)
 
 
-bridge = PiBridge()
+client = DaemonClient()
 
-
-@asynccontextmanager
-async def lifespan(app):
-    asyncio.create_task(bridge.ensure())  # warm start in background
-    yield
-    await bridge.shutdown()
-
-
-app = FastAPI(title="pi-remote", lifespan=lifespan)
+app = FastAPI(title="pi-remote")
 
 
 @app.middleware("http")
@@ -352,23 +185,19 @@ async def index():
 
 @app.get("/api/state")
 async def state():
-    return {
-        "alive": bridge.alive, "busy": bridge.busy, "lastError": bridge.last_error,
-        "cwd": bridge.cwd, "sessionFile": bridge.session_file, "sessionName": bridge.session_name,
-        "model": bridge.model,
-    }
+    return await client.state()
 
 
 @app.get("/api/models")
 async def models():
-    r = await bridge.send({"type": "get_available_models"}, wait_response=True)
+    r = await client.send({"type": "get_available_models"})
     data = (r or {}).get("data") or {}
     return {"models": data.get("models") or []}
 
 
 @app.get("/api/commands")
 async def commands():
-    r = await bridge.send({"type": "get_commands"}, wait_response=True)
+    r = await client.send({"type": "get_commands"})
     data = (r or {}).get("data") or {}
     return {"commands": data.get("commands") or []}
 
@@ -383,7 +212,7 @@ async def compact(request: Request):
     cmd = {"type": "compact"}
     if body.get("instructions"):
         cmd["customInstructions"] = body["instructions"]
-    r = await bridge.send(cmd, wait_response=True)
+    r = await client.send(cmd)
     return {"success": bool(r and r.get("success")), "error": (r or {}).get("error")}
 
 
@@ -397,15 +226,14 @@ async def set_model(request: Request):
     model_id = body.get("modelId")
     if not model_id:
         return {"success": False, "error": "modelId required"}
-    r = await bridge.send({"type": "set_model", "modelId": model_id}, wait_response=True)
-    if r and r.get("success") and r.get("data"):
-        bridge.model = r["data"]
+    r = await client.send({"type": "set_model", "modelId": model_id})
     return {"success": bool(r and r.get("success")), "error": (r or {}).get("error")}
 
 
 @app.get("/api/projects")
 async def projects():
-    return {"projects": list_projects(), "current": {"cwd": bridge.cwd, "sessionFile": bridge.session_file}}
+    st = await client.state()
+    return {"projects": list_projects(), "current": {"cwd": st["cwd"], "sessionFile": st["sessionFile"]}}
 
 
 @app.post("/api/attach")
@@ -436,11 +264,10 @@ async def prompt(request: Request):
     images = body.get("images") or []
     if not message and not images:
         return JSONResponse({"success": False, "error": "empty message"}, status_code=400)
-    bridge.last_error = None
     cmd = {"type": "prompt", "message": message}
     if images:
         cmd["images"] = images
-    result = await bridge.send(cmd, wait_response=True)
+    result = await client.send(cmd)
     if not result.get("success"):
         return JSONResponse({"success": False, "error": result.get("error", "failed")}, status_code=502)
     return {"success": True, "disposition": result.get("data", {}).get("disposition")}
@@ -448,26 +275,25 @@ async def prompt(request: Request):
 
 @app.post("/api/abort")
 async def abort():
-    if not bridge.alive:
+    st = await client.state()
+    if not st["alive"]:
         return {"success": False, "error": "pi not running"}
-    await bridge.send({"type": "abort"})
+    await client.send({"type": "abort"}, wait_response=False)
     return {"success": True}
 
 
 async def _session_payload():
     """Current session info + rendered history, via pi itself."""
-    state_res = await bridge.send({"type": "get_state"}, wait_response=True)
-    if state_res.get("success"):
-        bridge._apply_state(state_res.get("data") or {})
-    msgs_res = await bridge.send({"type": "get_messages"}, wait_response=True)
+    msgs_res = await client.send({"type": "get_messages"})
     history = []
     if msgs_res.get("success"):
         for msg in (msgs_res.get("data") or {}).get("messages", []):
             text = message_text(msg)
             if text:
                 history.append({"role": msg.get("role"), "text": text})
+    st = await client.state()
     return {
-        "cwd": bridge.cwd, "sessionFile": bridge.session_file, "sessionName": bridge.session_name,
+        "cwd": st["cwd"], "sessionFile": st["sessionFile"], "sessionName": st["sessionName"],
         "history": history,
     }
 
@@ -475,9 +301,10 @@ async def _session_payload():
 @app.get("/api/history")
 async def history():
     """Read-only: current session info + history (no switching)."""
-    if not bridge.alive:
-        return {"cwd": bridge.cwd, "sessionFile": bridge.session_file,
-                "sessionName": bridge.session_name, "history": []}
+    st = await client.state()
+    if not st["alive"]:
+        return {"cwd": st["cwd"], "sessionFile": st["sessionFile"],
+                "sessionName": st["sessionName"], "history": []}
     return await _session_payload()
 
 
@@ -490,17 +317,18 @@ async def open_session(request: Request):
     meta = scan_session_file(Path(path))
     if not meta:
         return JSONResponse({"success": False, "error": "unreadable session"}, status_code=400)
-    if bridge.busy:
-        await bridge.send({"type": "abort"})
+    st = await client.state()
+    if st["busy"]:
+        await client.send({"type": "abort"}, wait_response=False)
     try:
-        await bridge.ensure(cwd=meta["cwd"])
-        res = await bridge.send({"type": "switch_session", "sessionPath": path}, wait_response=True)
+        await client.ensure(cwd=meta["cwd"])
+        res = await client.send({"type": "switch_session", "sessionPath": path})
     except Exception as e:
         return JSONResponse({"success": False, "error": f"switch failed: {e}"}, status_code=502)
     if not isinstance(res, dict) or not res.get("success"):
         return JSONResponse({"success": False, "error": res.get("error", "switch failed")}, status_code=502)
     payload = await _session_payload()
-    bridge.broadcast({"type": "history", **payload})
+    await client.broadcast({"type": "history", **payload})
     return {"success": True, **payload}
 
 
@@ -527,33 +355,55 @@ async def new_session(request: Request):
         if not cp.is_dir():
             return JSONResponse({"success": False, "error": f"not a directory: {cwd}"}, status_code=400)
         cwd = str(cp)
-    if bridge.busy:
-        await bridge.send({"type": "abort"})
-    await bridge.ensure(cwd=cwd)
-    res = await bridge.send({"type": "new_session"}, wait_response=True)
+    st = await client.state()
+    if st["busy"]:
+        await client.send({"type": "abort"}, wait_response=False)
+    await client.ensure(cwd=cwd)
+    res = await client.send({"type": "new_session"})
     if not res.get("success"):
         return JSONResponse({"success": False, "error": res.get("error", "new session failed")}, status_code=502)
-    bridge.session_name = None
     payload = await _session_payload()
-    bridge.broadcast({"type": "history", **payload})
+    await client.broadcast({"type": "history", **payload})
     return {"success": True, **payload}
 
 
 @app.get("/api/events")
 async def events(request: Request):
-    q = bridge.subscribe()
-
     async def stream():
+        st = await client.state()
+        yield f"data: {json.dumps({'type': 'hello', 'alive': st['alive']})}\n\n"
+        writer = None
+        while not (await request.is_disconnected()):
+            try:
+                reader, writer = await asyncio.open_unix_connection(str(SOCK), limit=64 * 1024 * 1024)
+                writer.write((json.dumps({"op": "events"}) + "\n").encode())
+                await writer.drain()
+                while True:
+                    try:
+                        line = await asyncio.wait_for(reader.readline(), timeout=15)
+                    except asyncio.TimeoutError:
+                        yield ": keepalive\n\n"
+                        continue
+                    if not line:
+                        break
+                    try:
+                        ev = json.loads(line).get("ev")
+                    except Exception:
+                        continue
+                    if ev:
+                        yield f"data: {json.dumps(ev)}\n\n"
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                pass
+            if await request.is_disconnected():
+                break
+            await asyncio.sleep(1.5)  # daemon gone; retry
         try:
-            yield f"data: {json.dumps({'type': 'hello', 'alive': bridge.alive})}\n\n"
-            while not (await request.is_disconnected()):
-                try:
-                    event = await asyncio.wait_for(q.get(), timeout=15)
-                    yield f"data: {json.dumps(event)}\n\n"
-                except asyncio.TimeoutError:
-                    yield ": keepalive\n\n"
-        finally:
-            bridge.unsubscribe(q)
+            if writer:
+                writer.close()
+        except Exception:
+            pass
 
     return StreamingResponse(stream(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
