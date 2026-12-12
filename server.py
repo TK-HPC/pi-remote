@@ -24,7 +24,6 @@ MAX_UPLOAD = 25 * 1024 * 1024
 PROJECTS_ROOT = Path.home() / "Project"
 PI_BIN = str(Path.home() / ".pi/agent/bin/pi")
 SESSIONS_ROOT = Path.home() / ".pi" / "agent" / "sessions"
-INDEX_HTML = (WORKDIR / "index.html").read_text()
 
 TRUNCATE = 2000  # max chars kept for tool args / partial results
 MAX_SCAN_BYTES = 8 * 1024 * 1024  # cap per session file when scanning
@@ -347,7 +346,8 @@ async def no_store(request, call_next):
 
 @app.get("/", response_class=HTMLResponse)
 async def index():
-    return INDEX_HTML
+    # read per request so UI tweaks go live on refresh, no server restart
+    return (WORKDIR / "index.html").read_text()
 
 
 @app.get("/api/state")

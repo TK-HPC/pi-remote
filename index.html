@@ -1067,19 +1067,31 @@ function maybeCmdPop() {
 }
 
 /* ---------- boot ---------- */
-connect();
-refreshSidebar();
-(async () => {
+async function loadHistory() {
   try {
     const j = await (await fetch('/api/history')).json();
     currentCwd = j.cwd; currentSession = j.sessionFile;
+    clearStaleSys();
+    setTitles(j.sessionName || 'New chat', j.cwd);
     setFolder(j.cwd);
-    if (j.history && j.history.length) {
-      setTitles(j.sessionName || 'New chat', j.cwd);
-      renderHistory(j.history);
-    }
+    renderHistory(j.history);
+    refreshSidebar();
   } catch (e) {}
-})();
+}
+
+// iOS Safari kills the SSE connection when the tab goes to background;
+// replies that finish while we're away are missed. Re-sync on return.
+document.addEventListener('visibilitychange', async () => {
+  if (document.visibilityState !== 'visible') return;
+  try {
+    const s = await (await fetch('/api/state')).json();
+    setBusy(s.busy);
+    if (!s.busy) await loadHistory();
+  } catch (e) {}
+});
+
+connect();
+loadHistory();
 
 /* ---------- model pill ---------- */
 const modelPop = $('modelPop'), modelPill = $('modelPill'), modelName = $('modelName');
