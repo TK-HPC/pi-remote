@@ -6,6 +6,7 @@
 <meta name="theme-color" content="#FAF9F5" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#191918" media="(prefers-color-scheme: dark)">
 <title>pi remote</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%23D97757' stroke='%23D97757' stroke-linejoin='round' d='M12 2l2.4 7.6L22 12l-7.6 2.4L12 22l-2.4-7.6L2 12l7.6-2.4z'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -328,13 +329,6 @@
   }
   .pill span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .pill svg { flex: none; color: var(--dim); }
-  #modelPop {
-    position: fixed; left: 12px; right: 12px; bottom: calc(110px + env(safe-area-inset-bottom));
-    max-height: 45vh; overflow-y: auto; z-index: 40;
-    background: var(--panel); border: 1px solid var(--border); border-radius: 14px;
-    box-shadow: 0 18px 50px rgba(0,0,0,.4); display: none; padding: 6px;
-  }
-  #modelPop.show { display: block; }
   #cmdPop {
     position: fixed; left: 12px; right: 12px; bottom: calc(110px + env(safe-area-inset-bottom));
     max-height: 40vh; overflow-y: auto; z-index: 41;
@@ -353,14 +347,6 @@
     font-size: 12px; color: var(--dimmer);
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }
-  .model-row {
-    display: flex; align-items: center; justify-content: space-between; gap: 8px;
-    width: 100%; background: none; border: none; text-align: left;
-    padding: 10px 12px; border-radius: 10px; font-size: 13.5px; color: var(--text);
-  }
-  .model-row:active { background: var(--panel2); }
-  .model-row.cur { color: var(--accent-strong); }
-  .model-row .prov { font-size: 11px; color: var(--dimmer); flex: none; }
 
   /* ---------- desktop ---------- */
   :root { --sbw: 288px; }
@@ -371,7 +357,7 @@
     #app { margin-left: var(--sbw); transition: margin-left .2s ease; }
     body.sb-closed #drawer { transform: translateX(-102%); }
     body.sb-closed #app { margin-left: 0; }
-    body.sb-closed #modelPop, body.sb-closed #cmdPop { left: 50%; }
+    body.sb-closed #cmdPop { left: 50%; }
     header { padding-left: 18px; }
     #chat { padding: 26px max(28px, calc((100% - 860px) / 2)) 12px; gap: 16px; }
     #composer { width: min(860px, 100%); }
@@ -379,7 +365,7 @@
     #empty .big { font-size: 21px; }
     #empty .sub { font-size: 14px; }
     .msg-user { max-width: 78%; }
-    #modelPop, #cmdPop {
+    #cmdPop {
       left: calc(var(--sbw) + (100vw - var(--sbw)) / 2);
       right: auto; transform: translateX(-50%);
       width: min(560px, calc(100vw - var(--sbw) - 64px));
@@ -396,7 +382,6 @@
     .proj-head:hover { background: var(--panel2); }
     .pick-row:hover { background: var(--panel2); }
     .cmd-row:hover { background: var(--panel2); }
-    .model-row:hover { background: var(--panel2); }
     #folderRow:hover { background: var(--border); }
     #pickOther:hover { background: var(--panel2); }
     #pickOtherGo:hover { filter: brightness(1.06); }
@@ -404,6 +389,31 @@
     .chip button:hover { background: var(--panel2); color: var(--text); }
     button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   }
+#ghostBar { display: flex; align-items: center; gap: 10px; padding: 10px 14px; margin-bottom: 8px; border-radius: 12px; background: rgba(217, 119, 87, .12); color: #D97757; font-size: 13px; }
+#ghostBar button { border: none; background: #D97757; color: #fff; border-radius: 8px; padding: 6px 10px; font-size: 12px; font-weight: 600; cursor: pointer; }
+#statsWrap { position: fixed; inset: 0; z-index: 60; background: rgba(0,0,0,.5); display: flex; align-items: center; justify-content: center; padding: 14px; }
+#statsWrap[hidden] { display: none; }
+#statsPanel { width: min(560px, 100%); max-height: 86vh; overflow-y: auto; background: var(--panel); border: 1px solid var(--border); border-radius: 18px; padding: 18px 18px 20px; box-shadow: 0 24px 70px rgba(0,0,0,.55); }
+#statsHead { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+.statsTitle { font-size: 20px; font-weight: 700; }
+.statsIcons { display: flex; gap: 4px; }
+#statsSub { display: flex; justify-content: space-between; color: var(--dim); font-size: 13.5px; margin-bottom: 12px; }
+#statsHeat { display: grid; grid-auto-flow: column; grid-template-rows: repeat(7, 12px); gap: 3px; justify-content: start; overflow-x: auto; }
+.heatCell { width: 12px; height: 12px; border-radius: 3px; background: var(--panel2); flex: none; }
+.heatCell.h1 { background: rgba(217, 119, 87, .25); }
+.heatCell.h2 { background: rgba(217, 119, 87, .42); }
+.heatCell.h3 { background: rgba(217, 119, 87, .58); }
+.heatCell.h4 { background: rgba(217, 119, 87, .78); }
+.heatCell.h5 { background: #D97757; }
+#statsSpan { margin-top: 8px; color: var(--dimmer); font-size: 11.5px; text-align: right; }
+#statsLegend { display: flex; gap: 4px; justify-content: flex-end; align-items: center; color: var(--dimmer); font-size: 11.5px; margin-top: 4px; }
+#statsGrid { display: flex; gap: 18px; margin-top: 14px; }
+.scol { flex: 1; min-width: 0; }
+.srow { display: flex; justify-content: space-between; gap: 8px; padding: 9px 2px; border-bottom: 1px solid var(--border); font-size: 13.5px; }
+.srow .k { color: var(--dim); flex: 1; min-width: 0; }
+.srow .v { font-weight: 600; white-space: nowrap; flex: none; }
+#statsTokTitle { margin: 20px 0 2px; font-weight: 700; font-size: 15px; display: flex; justify-content: space-between; align-items: baseline; }
+#statsTokTitle span { color: var(--dimmer); font-weight: 400; font-size: 12.5px; }
 </style>
 </head>
 <body>
@@ -427,8 +437,25 @@
     </div>
   </div>
 
-  <div id="modelPop"></div>
   <div id="cmdPop"></div>
+  <div id="statsWrap" hidden>
+    <div id="statsPanel">
+      <div id="statsHead">
+        <div class="statsTitle">Stats</div>
+        <div class="statsIcons">
+          <button class="iconbtn" id="statsCopy" aria-label="Copy stats"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button>
+          <button class="iconbtn" id="statsClose" aria-label="Close"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
+        </div>
+      </div>
+      <div id="statsSub"><span>Overview</span><span>All time</span></div>
+      <div id="statsHeat"></div>
+      <div id="statsSpan"></div>
+      <div id="statsLegend"></div>
+      <div id="statsGrid"></div>
+      <div id="statsTokTitle">Tokens<span>All time</span></div>
+      <div id="statsTok"></div>
+    </div>
+  </div>
   <footer>
     <div id="composer">
       <div id="chipsBar"></div>
@@ -436,10 +463,6 @@
       <div id="compRow">
         <button class="action" id="attachBtn" aria-label="Attach file">
           <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a5.5 5.5 0 0 1-7.78-7.78l9.19-9.19a3.5 3.5 0 0 1 4.95 4.95l-9.2 9.19a1.5 1.5 0 0 1-2.12-2.12l8.49-8.48"/></svg>
-        </button>
-        <button class="pill" id="modelPill" aria-label="Switch model">
-          <span id="modelName">model…</span>
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
         </button>
         <div id="compSpacer"></div>
         <button class="action" id="stop" aria-label="Stop">
@@ -518,6 +541,9 @@ function timeAgo(ts) {
 
 function scrollBottom() { chat.scrollTop = chat.scrollHeight; }
 
+async function syncState() {
+  try { const s = await (await fetch('/api/state')).json(); setBusy(s.busy); } catch (e) {}
+}
 function setBusy(b) {
   busy = b;
   sendBtn.disabled = b;
@@ -701,7 +727,7 @@ function handleEvent(ev) {
 function connect() {
   const es = new EventSource('/api/events');
   es.onmessage = (m) => { try { handleEvent(JSON.parse(m.data)); } catch (e) {} };
-  es.onopen = () => { esReady = true; updateDot(); };
+  es.onopen = () => { esReady = true; updateDot(); syncState(); };
   es.onerror = () => { esReady = false; updateDot(); };
 }
 
@@ -1032,8 +1058,8 @@ async function send() {
       } catch (e) { addErrMsg('network error: ' + e); }
       return;
     }
-    if (cmd === 'model') { input.value = ''; modelPill.click(); return; }
     if (cmd === 'new') { input.value = ''; $('newchat').click(); return; }
+    if (cmd === 'stats') { input.value = ''; input.style.height = 'auto'; cmdPop.classList.remove('show'); openStats(); return; }
     if (cmd === 'stop') { input.value = ''; stopBtn.click(); return; }
   }
   let message = message0;
@@ -1053,8 +1079,14 @@ async function send() {
       body: JSON.stringify({ message, images }),
     });
     const j = await r.json();
-    if (!j.success) { addErrMsg('failed to send: ' + (j.error || r.status)); setBusy(false); }
+    if (!j.success) {
+      hideThinking();
+      if (r.status === 409) addSysMsg(j.error || 'agent is busy');
+      else addErrMsg('failed to send: ' + (j.error || r.status));
+      setBusy(false);
+    }
   } catch (e) {
+    hideThinking();
     addErrMsg('network error: ' + e); setBusy(false);
   }
 }
@@ -1067,7 +1099,7 @@ stopBtn.onclick = async () => {
 };
 input.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); }
-  if (e.key === 'Escape') { cmdPop.classList.remove('show'); modelPop.classList.remove('show'); }
+  if (e.key === 'Escape') { cmdPop.classList.remove('show'); }
 });
 input.addEventListener('input', () => {
   input.style.height = 'auto';
@@ -1080,9 +1112,9 @@ const cmdPop = $('cmdPop');
 let cmdCache = null;
 const BUILTINS = [
   { name: 'compact', description: 'Compact the conversation context' },
-  { name: 'model', description: 'Switch the active model' },
   { name: 'new', description: 'Start a new session in this folder' },
   { name: 'stop', description: 'Stop the current run' },
+  { name: 'stats', description: 'Show token usage stats' },
 ];
 async function getCommands() {
   if (cmdCache) return cmdCache;
@@ -1131,7 +1163,22 @@ async function loadHistory() {
     setFolder(j.cwd);
     renderHistory(j.history);
     refreshSidebar();
+    if (j.sessionMissing) showGhostBanner();
+    else { const g = $('ghostBar'); if (g) g.remove(); }
   } catch (e) {}
+}
+
+function showGhostBanner() {
+  if ($('ghostBar')) return;
+  const el = document.createElement('div');
+  el.id = 'ghostBar';
+  const sp = document.createElement('span');
+  sp.textContent = '⚠ session file was deleted elsewhere — this chat won\'t be saved.';
+  const btn = document.createElement('button');
+  btn.textContent = 'start new session';
+  btn.onclick = () => $('newchat').click();
+  el.append(sp, btn);
+  $('composer').prepend(el);
 }
 
 // iOS Safari kills the SSE connection when the tab goes to background;
@@ -1147,6 +1194,7 @@ document.addEventListener('visibilitychange', async () => {
 
 connect();
 loadHistory();
+syncState();
 
 // in/out flow: reopen the session this browser last opened, so coming back
 // lands you where you left instead of wherever the daemon happens to be.
@@ -1159,40 +1207,74 @@ loadHistory();
   } catch (e) {}
 })();
 
-/* ---------- model pill ---------- */
-const modelPop = $('modelPop'), modelPill = $('modelPill'), modelName = $('modelName');
-async function refreshModel() {
+/* ---------- stats modal (/stats) ---------- */
+const statsWrap = $('statsWrap');
+let lastStats = null;
+function fmtTok(n) { n = n || 0; if (n >= 1e9) return (n / 1e9).toFixed(1) + 'B'; if (n >= 1e6) return (n / 1e6).toFixed(1) + 'M'; if (n >= 1e3) return (n / 1e3).toFixed(1) + 'K'; return String(n); }
+function fmtDay(s) { return new Date(s + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' }); }
+function sRow(k, v) { return `<div class="srow"><span class="k">${k}</span><span class="v">${v}</span></div>`; }
+function closeStats() { statsWrap.hidden = true; }
+async function openStats() {
+  statsWrap.hidden = false;
+  $('statsHeat').innerHTML = ''; $('statsSpan').textContent = ''; $('statsLegend').innerHTML = '';
+  $('statsGrid').innerHTML = '<div class="scol">' + sRow('scanning sessions…', '') + '</div>';
+  $('statsTok').innerHTML = '';
   try {
-    const j = await (await fetch('/api/state')).json();
-    modelName.textContent = j.model ? j.model.name : 'model';
-  } catch (e) {}
+    lastStats = await (await fetch('/api/usage')).json();
+    renderStats(lastStats);
+  } catch (e) {
+    $('statsGrid').innerHTML = '<div class="scol">' + sRow('usage failed', String(e).slice(0, 50)) + '</div>';
+  }
 }
-modelPill.onclick = async () => {
-  if (modelPop.classList.contains('show')) { modelPop.classList.remove('show'); return; }
-  try {
-    const mj = await (await fetch('/api/models')).json();
-    const cur = (await (await fetch('/api/state')).json()).model;
-    modelPop.innerHTML = '';
-    for (const m of mj.models || []) {
-      const row = document.createElement('button');
-      row.className = 'model-row' + (cur && cur.id === m.id ? ' cur' : '');
-      const nm = document.createElement('span'); nm.textContent = m.name || m.id;
-      const pv = document.createElement('span'); pv.className = 'prov'; pv.textContent = m.provider || '';
-      row.append(nm, pv);
-      row.onclick = async () => {
-        modelPop.classList.remove('show');
-        await fetch('/api/set_model', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ modelId: m.id }) });
-        refreshModel();
-      };
-      modelPop.appendChild(row);
+function renderStats(j) {
+  const days = j.days || {};
+  const keys = Object.keys(days).sort();
+  const heat = $('statsHeat');
+  heat.innerHTML = '';
+  let maxD = 1;
+  for (const k of keys) maxD = Math.max(maxD, days[k]);
+  if (keys.length) {
+    const start = new Date(keys[0] + 'T00:00:00');
+    start.setDate(start.getDate() - ((start.getDay() + 6) % 7));
+    const end = new Date(keys[keys.length - 1] + 'T00:00:00');
+    for (const d = new Date(start); d <= end; d.setDate(d.getDate() + 1)) {
+      const iso = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+      const c = document.createElement('div');
+      c.className = 'heatCell';
+      const t = days[iso] || 0;
+      if (t > 0) c.classList.add('h' + Math.min(5, Math.max(1, Math.ceil((t / maxD) * 5))));
+      heat.appendChild(c);
     }
-    modelPop.classList.add('show');
-  } catch (e) {}
+    $('statsSpan').textContent = fmtDay(keys[0]) + ' → ' + fmtDay(keys[keys.length - 1]);
+  }
+  $('statsLegend').innerHTML = '0' + [1, 2, 3, 4, 5].map((l) => `<span class="heatCell h${l}" style="width:11px;height:11px"></span>`).join('') + fmtTok(maxD);
+  const t = j.tokens || {};
+  const left = sRow('Favorite model', j.models && j.models[0] ? j.models[0][0] : '—')
+    + sRow('Sessions', j.sessions ?? 0)
+    + sRow('Most active day', j.mostActiveDay ? fmtDay(j.mostActiveDay) : '—');
+  const right = sRow('Total tokens', fmtTok(t.total))
+    + sRow('Active days', `${j.activeDays ?? 0}/${j.rangeDays ?? 0}`);
+  $('statsGrid').innerHTML = `<div class="scol">${left}</div><div class="scol">${right}</div>`;
+  $('statsTok').innerHTML = sRow('Input', fmtTok(t.input)) + sRow('Output', fmtTok(t.output))
+    + sRow('Cache read', fmtTok(t.cacheRead)) + sRow('Cache write', fmtTok(t.cacheWrite))
+    + sRow('Total', fmtTok(t.total));
+}
+$('statsClose').onclick = closeStats;
+statsWrap.addEventListener('click', (e) => { if (e.target === statsWrap) closeStats(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !statsWrap.hidden) closeStats(); });
+$('statsCopy').onclick = async () => {
+  const j = lastStats; if (!j) return;
+  const t = j.tokens || {};
+  const txt = `pi usage — all time\nTotal tokens: ${fmtTok(t.total)} (input ${fmtTok(t.input)} · output ${fmtTok(t.output)} · cache read ${fmtTok(t.cacheRead)})\nSessions: ${j.sessions} · Active days: ${j.activeDays} · Most active: ${j.mostActiveDay ? fmtDay(j.mostActiveDay) : '—'}\nFavorite model: ${j.models && j.models[0] ? j.models[0][0] : '—'}`;
+  const btn = $('statsCopy');
+  const orig = btn.innerHTML;
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) await navigator.clipboard.writeText(txt);
+    else { const ta = document.createElement('textarea'); ta.value = txt; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); }
+    btn.innerHTML = '<span style="font-size:12px">copied</span>';
+  } catch (e) { btn.innerHTML = '<span style="font-size:12px">failed</span>'; }
+  setTimeout(() => { btn.innerHTML = orig; }, 1200);
 };
-document.addEventListener('click', (e) => {
-  if (!modelPop.contains(e.target) && !modelPill.contains(e.target)) modelPop.classList.remove('show');
-});
-refreshModel();
 </script>
 </body>
 </html>

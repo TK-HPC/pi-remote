@@ -25,6 +25,35 @@ MAX_UPLOAD = 25 * 1024 * 1024
 PROJECTS_ROOT = Path.home() / "Project"
 PI_BIN = str(Path.home() / ".pi/agent/bin/pi")
 SESSIONS_ROOT = Path.home() / ".pi" / "agent" / "sessions"
+_WARNED_GHOST = set()
+_USAGE_CACHE = {"ts": 0.0, "data": None}
+_LASTGOOD_FILE = Path(f"/run/user/{os.getuid()}/pi-remote-last-session")
+
+def _load_last_good():
+    try:
+        return _LASTGOOD_FILE.read_text().strip() or None
+    except Exception:
+        return None
+
+def set_last_good(p):
+    _LAST_GOOD["path"] = p
+    try:
+        _LASTGOOD_FILE.write_text(p or "")
+    except Exception:
+        pass
+
+_LAST_GOOD = {"path": _load_last_good()}
+
+def resolve_session_file(st):
+    """pi's get_state.sessionFile can stick on a deleted path after external
+    deletion; prefer a known-good path we opened ourselves when it exists."""
+    sf = st.get("sessionFile")
+    if sf and Path(sf).exists():
+        return sf, False
+    lp = _LAST_GOOD["path"]
+    if lp and Path(lp).exists():
+        return lp, False
+    return sf, True
 
 TRUNCATE = 2000  # max chars kept for tool args / partial results
 MAX_SCAN_BYTES = 8 * 1024 * 1024  # cap per session file when scanning
@@ -185,7 +214,77 @@ async def index():
 
 @app.get("/api/state")
 async def state():
-    return await client.state()
+    st = await client.state()
+    sf, missing = resolve_session_file(st)
+    st["sessionFile"] = sf
+    st["sessionMissing"] = missing
+    return st
+
+
+@app.get("/api/usage")
+async def usage():
+    now = time.time()
+    if _USAGE_CACHE["data"] and now - _USAGE_CACHE["ts"] < 60:
+        return _USAGE_CACHE["data"]
+    data = await asyncio.to_thread(_scan_usage)
+    _USAGE_CACHE.update(ts=now, data=data)
+    return data
+
+
+def _scan_usage():
+    """All-time token usage, same source as Claude Code's stats: the session
+    files on disk. Cached for 60s; the scan touches ~100MB so keep it off-loop."""
+    tot = {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "total": 0}
+    days = {}
+    models = {}
+    sess = 0
+    for f in sorted(SESSIONS_ROOT.glob("*/*.jsonl")):
+        sess += 1
+        try:
+            fh = open(f, encoding="utf-8", errors="replace")
+        except Exception:
+            continue
+        with fh:
+            for line in fh:
+                if '"usage"' not in line:
+                    continue
+                try:
+                    d = json.loads(line)
+                except Exception:
+                    continue
+                m = d.get("message") or {}
+                u = m.get("usage")
+                if not u:
+                    continue
+                tot["input"] += u.get("input") or 0
+                tot["output"] += u.get("output") or 0
+                tot["cacheRead"] += u.get("cacheRead") or 0
+                tot["cacheWrite"] += u.get("cacheWrite") or 0
+                tot["total"] += u.get("totalTokens") or 0
+                ts = (d.get("timestamp") or "")[:10]
+                if ts:
+                    days[ts] = days.get(ts, 0) + (u.get("totalTokens") or 0)
+                if m.get("role") == "assistant":
+                    mod = d.get("model") or m.get("model")
+                    if mod and len(mod) < 40:
+                        models[mod] = models.get(mod, 0) + 1
+    keys = sorted(days)
+    best = max(days, key=days.get) if days else None
+    span = None
+    if keys:
+        a = datetime.fromisoformat(keys[0]).date()
+        b = datetime.fromisoformat(keys[-1]).date()
+        span = (b - a).days + 1
+    return {
+        "sessions": sess,
+        "activeDays": len(days),
+        "rangeDays": span,
+        "range": [keys[0], keys[-1]] if keys else None,
+        "mostActiveDay": best,
+        "models": sorted(models.items(), key=lambda kv: -kv[1])[:5],
+        "tokens": tot,
+        "days": days,
+    }
 
 
 @app.get("/api/models")
@@ -264,6 +363,9 @@ async def prompt(request: Request):
     images = body.get("images") or []
     if not message and not images:
         return JSONResponse({"success": False, "error": "empty message"}, status_code=400)
+    st = await client.state()
+    if st["busy"]:
+        return JSONResponse({"success": False, "error": "agent is busy — wait for the reply or press Stop"}, status_code=409)
     cmd = {"type": "prompt", "message": message}
     if images:
         cmd["images"] = images
@@ -292,8 +394,15 @@ async def _session_payload():
             if text:
                 history.append({"role": msg.get("role"), "text": text})
     st = await client.state()
+    sf, missing = resolve_session_file(st)
+    if sf and Path(sf).exists():
+        set_last_good(sf)
+    if missing and st["sessionFile"] not in _WARNED_GHOST:
+        _WARNED_GHOST.add(st["sessionFile"])
+        print(f"WARNING: session file vanished (deleted externally?): {st['sessionFile']}", flush=True)
     return {
-        "cwd": st["cwd"], "sessionFile": st["sessionFile"], "sessionName": st["sessionName"],
+        "cwd": st["cwd"], "sessionFile": sf, "sessionName": st["sessionName"],
+        "sessionMissing": missing,
         "history": history,
     }
 
@@ -303,7 +412,8 @@ async def history():
     """Read-only: current session info + history (no switching)."""
     st = await client.state()
     if not st["alive"]:
-        return {"cwd": st["cwd"], "sessionFile": st["sessionFile"],
+        sf, missing = resolve_session_file(st)
+        return {"cwd": st["cwd"], "sessionFile": sf, "sessionMissing": missing,
                 "sessionName": st["sessionName"], "history": []}
     return await _session_payload()
 
@@ -327,6 +437,8 @@ async def open_session(request: Request):
         return JSONResponse({"success": False, "error": f"switch failed: {e}"}, status_code=502)
     if not isinstance(res, dict) or not res.get("success"):
         return JSONResponse({"success": False, "error": res.get("error", "switch failed")}, status_code=502)
+    _LAST_GOOD["path"] = path
+    set_last_good(path)
     payload = await _session_payload()
     await client.broadcast({"type": "history", **payload})
     return {"success": True, **payload}
