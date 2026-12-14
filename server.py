@@ -55,7 +55,9 @@ def resolve_session_file(st):
     lp = _LAST_GOOD["path"]
     if lp and Path(lp).exists():
         return lp, False
-    return sf, True
+    # a brand-new session has no file on disk until its first message;
+    # that is not "deleted elsewhere" — only flag missing with real content.
+    return sf, bool(st.get("messageCount"))
 
 TRUNCATE = 2000  # max chars kept for tool args / partial results
 MAX_SCAN_BYTES = 8 * 1024 * 1024  # cap per session file when scanning
